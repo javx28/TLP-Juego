@@ -19,7 +19,7 @@ from django.urls import path
 from django.conf import settings
 from django.conf.urls.static import static
 
-from backend.views import seleccion_personaje, seleccionar_personaje, generar_imagen, tablero
+from backend.views import seleccion_personaje, seleccionar_personaje, generar_imagen,generar_imagen_2, tablero, tablero2
 
 urlpatterns = [
     path('admin/', admin.site.urls),
@@ -27,6 +27,8 @@ urlpatterns = [
     path('api/seleccionar-personaje/<int:id>', seleccionar_personaje, name='seleccionar_personaje'),
     path('api/generar-imagen', generar_imagen, name='generar_imagen'),
     path('tablero', tablero, name='tablero'),
+    path('api/generar-imagen-2', generar_imagen_2, name='generar_imagen_2'),
+    path('tablero2', tablero2, name='tablero2'),
 ]
 
 if settings.DEBUG:

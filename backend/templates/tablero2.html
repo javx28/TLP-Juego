@@ -1,0 +1,59 @@
+{% load static %}
+<link rel="stylesheet" href="{% static 'css/style.css' %}">
+<div class="personajes-container" style="max-width: none;">
+    <div class="personajes-grid" style="display: block;">
+        <div class="seleccionado-section" style="margin-bottom: 30px; text-align: center;">
+            <h2 style="color: #4f46e5; margin-bottom: 10px;">Tablero 2</h2>
+
+            <div style="margin-bottom: 15px;">
+                <button id="btn-reiniciar" style="background-color: #4f46e5; color: white; border: none; padding: 10px 20px; font-size: 14px; border-radius: 6px; cursor: pointer; font-weight: bold;">
+                    🔄 Reiniciar Juego
+                </button>
+            </div>
+
+            <div class="personaje-card seleccionado-card" style="width: 75vw; margin: 0 auto; border: 2px solid #4f46e5; padding: 0; overflow: hidden;">
+                <img id="frame" alt="Tablero del juego" style="display: block; width: 100%; height: auto;">
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const img = document.getElementById("frame");
+    const btnReiniciar = document.getElementById("btn-reiniciar");
+    let quiereSaltar = false;
+    let cargando = false;
+
+    async function cargarFrame(nuevoJuego = false) {
+        if (cargando && !nuevoJuego) return;
+        cargando = true;
+
+        let url = "{% url 'generar_imagen_2' %}?";
+        if (nuevoJuego) {
+            url += "nuevo_juego=1";
+            quiereSaltar = false;
+        } else if (quiereSaltar) {
+            url += "saltar=1";
+            quiereSaltar = false;
+        }
+
+        const res = await fetch(url);
+        const blob = await res.blob();
+        const anterior = img.src;
+        img.src = URL.createObjectURL(blob);
+        if (anterior.startsWith("blob:")) URL.revokeObjectURL(anterior);
+
+        cargando = false;
+    }
+
+    setInterval(() => cargarFrame(false), 60);
+    btnReiniciar.addEventListener("click", () => cargarFrame(true));
+
+    document.addEventListener("keydown", (e) => {
+        if (e.code === "Space") {
+            e.preventDefault();
+            quiereSaltar = true;
+        }
+    });
+    img.addEventListener("click", () => { quiereSaltar = true; });
+</script>

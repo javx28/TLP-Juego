@@ -6,8 +6,12 @@ import numpy as np
 from django.shortcuts import render, get_object_or_404
 from django.http import HttpResponse, JsonResponse
 from django.views.decorators.http import require_POST
-from backend.models import Personaje, PersonajeSeleccionado
+from backend.models import Personaje, PersonajeSeleccionado, Pared
 from backend.generar_imagen.Jugador import Jugador
+from backend.motor_juego import (
+    cargar_icono, crear_estado_inicial, mover_jugador,
+    actualizar_poderes, actualizar_barreras, actualizar_particulas, dibujar_escena
+)
 
 W = 1000
 H = 500
@@ -26,7 +30,7 @@ def crear_matriz_laberinto(ancho_celdas, alto_celdas):
         for dx, dy in direcciones:
             nx, ny = x + dx, y + dy
             if 0 < nx < w - 1 and 0 < ny < h - 1:
-                if grid[ny][nx] == 1:
+                if grid[ny][nx]  == 1:
                     vecinos.append((nx, ny, dx // 2, dy // 2))
         return vecinos
 
@@ -63,7 +67,17 @@ def dibujar_laberinto_en_imagen(img, grid):
                 pt2 = (int((x + 1) * cell_w), int((y + 1) * cell_h))
                 cv2.rectangle(img, pt1, pt2, color_pared, -1)
 
-
+#devuelve true si el personaje toca algun muro del laberinto
+def choca_con_laberinto(jugador, grid, x, y, ancho, alto):
+    cell_w = W / len(grid[0])#ancho
+    cell_h = H / len(grid)#alto
+    for fila in range(len(grid)):#de arriba abajo
+        for col in range(len(grid[0])):#izq drch
+            if grid[fila][col] == 1:
+                if jugador.hay_colision(x, y, ancho, alto,
+                                        col * cell_w, fila * cell_h, cell_w, cell_h):
+                    return True
+    return False
 # --- ENDPOINT 1: Selección de personaje (Vista HTML) ---
 def seleccion_personaje(request):
     personajes_db = Personaje.objects.all()
@@ -119,28 +133,43 @@ def generar_imagen(request):
     # Cargar imagen del personaje
     try:
         personaje = cv2.imread(PATH + p.imagen.url)
-        personaje = cv2.resize(personaje, (int(W / ancho_celda) - 2, int(H / alto_celda) - 2))
+        personaje = cv2.resize(personaje, (int(W / ancho_celda) - 5, int(H / alto_celda) - 5))
     except Exception:
         personaje = np.zeros((40, 40, 3), dtype=np.uint8)
 
     # Generar un nuevo laberinto aleatorio en la sesión si no existe o se solicita reiniciar
     if 'laberinto' not in request.session or request.GET.get("nuevo_juego") == "1":
         request.session['laberinto'] = crear_matriz_laberinto(ancho_celda, alto_celda)
-        request.session['pos_x'] = int(W / ancho_celda)  # Posición inicial segura
-        request.session['pos_y'] = int(H / alto_celda)
+        request.session['col'] = 1    # la celda (1, 1) siempre es pasillo
+        request.session['fila'] = 1
 
     laberinto_grid = request.session['laberinto']
 
-    # Recuperar posición actual
-    x = request.session.get('pos_x', int(W / ancho_celda))
-    y = request.session.get('pos_y', int(H / alto_celda))
-    
-    # Movimiento del personaje si se presionó tecla
+    # Tamaño real de una celda en píxeles y tamaño del personaje
+    cell_w = W / len(laberinto_grid[0])
+    cell_h = H / len(laberinto_grid)
+    alto_p, ancho_p = personaje.shape[:2]
+
+    # El personaje vive en una celda (col, fila) de la cuadrícula, no en píxeles sueltos
+    col = request.session.get('col', 1)
+    fila = request.session.get('fila', 1)
+
+    # Movimiento: un paso = una celda. Se calcula la celda de destino...
     if clave:
-        x, y = jugador.movimiento_personaje(clave)
-        request.session['pos_x'] = x
-        request.session['pos_y'] = y
-        
+        dcol, dfila = {"d": (1, 0), "a": (-1, 0), "w": (0, -1), "s": (0, 1)}.get(clave, (0, 0))
+        nueva_col, nueva_fila = col + dcol, fila + dfila
+        # ...y los píxeles donde quedaría el personaje centrado en esa celda
+        nx = int(nueva_col * cell_w + (cell_w - ancho_p) / 2)
+        ny = int(nueva_fila * cell_h + (cell_h - alto_p) / 2)
+        if not choca_con_laberinto(jugador, laberinto_grid, nx, ny, ancho_p, alto_p):
+            col, fila = nueva_col, nueva_fila   # no choca: se mueve
+        request.session['col'] = col
+        request.session['fila'] = fila
+
+    # Posición en píxeles del personaje, siempre centrado en su celda
+    x = int(col * cell_w + (cell_w - ancho_p) / 2)
+    y = int(fila * cell_h + (cell_h - alto_p) / 2)
+
     # Guardar cambios en el modelo del personaje como lo tenías planeado
     p.x = x
     p.y = y
@@ -167,3 +196,40 @@ def generar_imagen(request):
 # --- ENDPOINT 4: Tablero de juego (Vista HTML) ---
 def tablero(request):
     return render(request, "tablero.html")
+
+def generar_imagen_2(request):
+    ps = PersonajeSeleccionado.objects.first()
+    if not ps or not ps.seleccionado:
+        return HttpResponse("No hay personaje seleccionado", status=400)
+
+    p = ps.seleccionado
+    jugador = Jugador(p)
+    try:
+        personaje = cv2.resize(cv2.imread(PATH + p.imagen.url), (40, 40))
+    except Exception:
+        personaje = np.zeros((40, 40, 3), dtype=np.uint8)
+
+    iconos = {
+        "x2": cargar_icono(PATH + "/static/x2.webp", (255, 200, 0)),
+        "bomba": cargar_icono(PATH + "/static/bomb.jpg", (0, 0, 255)),
+        "semilla": cargar_icono(PATH + "/static/semilla.jpg", (0, 255, 0)),
+    }
+
+    if "juego2" not in request.session or request.GET.get("nuevo_juego") == "1":
+        request.session["juego2"] = crear_estado_inicial()
+
+    estado = request.session["juego2"]
+    if not estado["game_over"]:
+        saltar = request.GET.get("saltar") == "1"
+        mover_jugador(estado, saltar)
+        actualizar_poderes(estado, jugador)
+        actualizar_barreras(estado, jugador)
+        actualizar_particulas(estado)
+        request.session["juego2"] = estado
+
+    img = dibujar_escena(estado, personaje, iconos)
+    ok, buffer = cv2.imencode(".jpg", img)
+    return HttpResponse(buffer.tobytes(), content_type="image/jpeg")
+
+def tablero2(request):
+    return render(request, "tablero2.html")
